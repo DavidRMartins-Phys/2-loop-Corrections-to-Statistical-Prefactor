@@ -1,7 +1,10 @@
 from scipy.differentiate import derivative
 from scipy.interpolate import CubicSpline
+from scipy.interpolate import UnivariateSpline
 from scipy.integrate import solve_ivp, simpson
 import numpy as np
+import matplotlib.pyplot as plt
+from scipy.optimize import curve_fit
 
 def Vp(phi, lambdap):
     """
@@ -350,4 +353,4 @@ def shooting(d, lambdap, r_min, r_max, r_eval, tol = 1e-4):
         return R, phi, phi0
     else:
         raise ValueError("Shooting Solution Failed")
- 
+        
