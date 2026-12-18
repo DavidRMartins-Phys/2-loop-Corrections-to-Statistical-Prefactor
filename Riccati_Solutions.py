@@ -118,7 +118,7 @@ def Riccati_right_BC(r_max, d, ell):
 
 
 #Solver yielding the solutions for R(r)
-def Riccati_Solver(r_min, r_max, d, ell, phi0, lambdap, phi, Bounce, r_eval):
+def Riccati_Solver(r_min, r_max, d, ell, phi0, lambdap, phi, Bounce, r_eval, Method='Radau', atol = 1e-10, rtol = 1e-8):
     """
     Solves the Riccati equation for R(r) = G'(r)/G(r), the logarithmic
     derivative of the radial part G(r) of the propagator for partial wave ell,
@@ -175,10 +175,11 @@ def Riccati_Solver(r_min, r_max, d, ell, phi0, lambdap, phi, Bounce, r_eval):
     """
     ICI = Riccati_left_BC(r_min, d, ell, phi0, lambdap, Bounce)
     ICO = Riccati_right_BC(r_max, d, ell)
-    sol1 = solve_ivp(Riccati_eq, [r_min, r_max], ICI, t_eval = r_eval, method = 'Radau', dense_output = True, \
-                     atol = 1e-10, rtol = 1e-8, args = (d, lambdap,ell,  phi, Bounce))
-    sol2 = solve_ivp(Riccati_eq, [r_max, r_min], ICO, t_eval = np.flip(r_eval), method = 'Radau', dense_output = True, \
-                     atol = 1e-10, rtol = 1e-8, args = (d, lambdap,ell, phi, Bounce))
+
+    sol1 = solve_ivp(Riccati_eq, [r_min, r_max], ICI, t_eval = r_eval, method = Method, dense_output = True, \
+                     atol = atol, rtol = rtol, args = (d, lambdap,ell,  phi, Bounce))
+    sol2 = solve_ivp(Riccati_eq, [r_max, r_min], ICO, t_eval = np.flip(r_eval), method = Method, dense_output = True, \
+                     atol = atol, rtol = rtol, args = (d, lambdap,ell, phi, Bounce))
     return sol1, sol2
 
 
@@ -216,19 +217,26 @@ def Riccati_Splicer(sol_left, sol_right, r, r_prime, d, r_eval):
         prefactor * G_L(r)/G_L(r') for r <= r' and prefactor * G_R(r)/G_R(r')
         for r > r', where prefactor = 1/(r'^(d-1) W).
     """
-    #Extraction of R from solution
-    R_left = sol_left.sol(r_eval).real[0]
-    R_right = sol_right.sol(r_eval).real[0]
-    
-    R_L = CubicSpline(r_eval, R_left)
-    R_R = CubicSpline(r_eval, R_right)
+    prep = getattr(sol_left, "_prep", None)
+    if prep is None:
+        #Extraction of R from solution
+        R_left = sol_left.sol(r_eval).real[0]
+        R_right = sol_right.sol(r_eval).real[0]
+        
+        R_L = CubicSpline(r_eval, R_left)
+        R_R = CubicSpline(r_eval, R_right)
+        
+        #Antiderivatives of R
+        R_L_int = R_L.antiderivative()
+        R_R_int = R_R.antiderivative()
+        
+        prep = (R_L, R_R, R_L_int, R_R_int)
+        sol_left._prep = prep
+    R_L, R_R, R_L_int, R_R_int = prep
+        
     
     W = R_L(r_prime) - R_R(r_prime)
     prefactor = 1/(r_prime**(d-1) * W)
-    
-    #Antiderivatives of R
-    R_L_int = R_L.antiderivative()
-    R_R_int = R_R.antiderivative()
     
     #masks working as a heavy sidestep function
     mask_l = r<=r_prime
@@ -276,7 +284,7 @@ def Greens_Test(IS, OS, r_eval, d, ell, lambdap, phi, Bounce,trim=3):
 
 #Defining the function which obtains the final solution using Riccati
 #resolves the general r' solutions per specific r' and sets normalisation
-def Riccati_Solution(r, rprime, d, ell, IS, OS, phi0, lambdap, Bounce,phi,r_eval,tol = 1e-5):
+def Riccati_Solution(r, rprime, d, ell, IS, OS, phi0, lambdap, Bounce,phi,r_eval,tol = 1e-5, Check = True):
     """
     Returns the radial propagator G(r, r') for partial wave ell, but only if
     the underlying Riccati solutions pass a set of numerical consistency checks.
@@ -322,12 +330,15 @@ def Riccati_Solution(r, rprime, d, ell, IS, OS, phi0, lambdap, Bounce,phi,r_eval
         """
     
     RG = Riccati_Splicer(IS, OS, r, rprime, d, r_eval)
-    metrics = Greens_Test(IS, OS, r, d, ell, lambdap, phi, Bounce)
-    
-    ode_L_ok = metrics["Residual_L"] < tol
-    ode_R_ok = metrics["Residual_R"] < tol
-    
-    if ode_L_ok and ode_R_ok:
-      return RG
+    if Check == True:
+        metrics = Greens_Test(IS, OS, r, d, ell, lambdap, phi, Bounce)
+        
+        ode_L_ok = metrics["Residual_L"] < tol
+        ode_R_ok = metrics["Residual_R"] < tol
+        
+        if ode_L_ok and ode_R_ok:
+          return RG
+        else:
+           raise ValueError("Riccati Solution failed convergence checks: ")
     else:
-       raise ValueError("Riccati Solution failed convergence checks: ")
+       return RG
